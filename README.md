@@ -1,0 +1,157 @@
+# Twobros Cards for Home Assistant
+
+Five animated cards that share one look. Install once and every dashboard can use them, so there is no template code to copy between dashboards. No other card (such as button-card) is needed.
+
+![All cards, dark theme](docs/screenshot.png)
+
+<details><summary>Light theme</summary>
+
+![All cards, light theme](docs/screenshot-light.png)
+
+</details>
+
+| Card | Use it for |
+|---|---|
+| [`twobros-readings`](#readings) | A "Today" section or any grid of live values, with yesterday underneath |
+| [`twobros-purifier`](#purifier) | Air purifier: on/off, PM2.5, modes, speed |
+| [`twobros-tile`](#tile) | One on/off device, animated while it works |
+| [`twobros-rings`](#rings) | Gauges with warning and critical levels |
+| [`twobros-timeline`](#timeline) | A daily schedule with the current step highlighted |
+
+## Install
+
+### With HACS
+
+1. HACS → three-dot menu → **Custom repositories**.
+2. Paste this repository's link, choose type **Dashboard**, press **Add**.
+3. Open **Twobros Cards** in HACS and press **Download**.
+4. Reload the browser.
+
+### By hand
+
+1. Copy `dist/twobros-cards.js` to `/config/www/twobros-cards.js`. If the `www` folder is new, restart Home Assistant.
+2. Settings → Dashboards → three-dot menu → **Resources** → **Add resource**. If Resources is missing, turn on Advanced mode in your profile.
+3. URL `/local/twobros-cards.js?v=1.3.2`, type **JavaScript module**.
+4. Reload the browser. After an update, change the number after `?v=` so browsers load the new file.
+
+## Use
+
+Edit dashboard → **Add card** → search "Twobros", or choose **Manual** and paste an example from [examples/cards.yaml](examples/cards.yaml).
+
+`color` accepts `red`, `orange`, `amber`, `green`, `teal`, `cyan`, `blue`, `violet`, or your own `"R,G,B"`.
+
+### Readings
+
+```yaml
+type: custom:twobros-readings
+items:
+  - entity: sensor.solar_energy_today
+    previous: sensor.solar_energy_yesterday
+    name: Solar
+    digits: 1
+    icon: mdi:solar-power
+    color: amber
+```
+
+| Option | Needed | Meaning |
+|---|---|---|
+| `items` | yes | List of values |
+| `items[].entity`, `items[].name` | yes | Sensor and label |
+| `items[].previous` | no | Second sensor, shown small underneath |
+| `items[].unit` | no | Default: the sensor's own unit |
+| `items[].digits` | no | Decimals, default 0 |
+| `items[].icon`, `items[].color` | no | Look |
+| `icon_size` | no | Icon size in pixels, for example `32`. Default: the icon fills its box |
+| `previous_text` | no | Word before the previous value, default `yesterday` |
+| `paused_text` | no | Shown when no sensor reports |
+| `fallback` | no | One item to show when no sensor reports |
+
+A sensor that is not reporting is left out. Tap a value for its history.
+
+### Purifier
+
+```yaml
+type: custom:twobros-purifier
+entity: fan.bedroom_purifier
+pm: sensor.bedroom_purifier_pm25
+```
+
+| Option | Needed | Meaning |
+|---|---|---|
+| `entity` | yes | The `fan` entity |
+| `name` | no | Default: the entity's name |
+| `pm` | no | PM2.5 sensor |
+| `mode` | no | `select` entity with the modes. Without it, the fan's own preset modes are used |
+| `level` | no | `number` entity for speed; gives a slider in the manual mode |
+| `manual_mode` | no | Mode in which the slider shows, default `Favorite` |
+| `color` | no | Default `teal` |
+
+Mode buttons work only while the purifier is on.
+
+### Tile
+
+```yaml
+type: custom:twobros-tile
+entity: switch.exhaust_fan
+kind: fan
+icon: mdi:fan
+color: cyan
+```
+
+| Option | Needed | Meaning |
+|---|---|---|
+| `entity` | yes | Device |
+| `kind` | no | Animation: `fan`, `air`, `heat`, `coil`, `water`, `flow`, `frost`, `screen`, `plug` (default), `rain`, or `steady` for no animation |
+| `name`, `icon`, `icon_off`, `color` | no | Look |
+| `on_text`, `off_text`, `offline_text` | no | State in your words |
+| `on_state` | no | State, or list of states, that counts as on. Default `on` |
+| `power` | no | Power sensor in watts, shown while on |
+| `idle_below`, `idle_text` | no | Below this many watts, the tile is lit but still |
+| `warn_off` | no | `true`: being off is a problem (a fridge), so pulse red |
+| `hide_switch` | no | `true` hides the small switch in the corner |
+| `unknown_is_off` | no | `true` shows the state `unknown` as off, not offline. Buttons and scenes do this already |
+| `compact` | no | `true` for a small tile |
+| `tap_action`, `hold_action` | no | [Home Assistant actions](https://www.home-assistant.io/dashboards/actions/). Default: tap toggles, hold opens details |
+
+For anything risky to switch by accident, add a `confirmation` to `tap_action`, as in the [examples](examples/cards.yaml).
+
+### Rings
+
+```yaml
+type: custom:twobros-rings
+items:
+  - { entity: sensor.inverter_temperature, name: Inverter, max: 80, warn: 50, crit: 65 }
+```
+
+`entity`, `name` and `max` are needed. `warn` (amber), `crit` (red, pulsing), `unit` and `digits` are optional.
+
+### Timeline
+
+```yaml
+type: custom:twobros-timeline
+color: amber
+steps:
+  - { time: "06:30", label: Solar starts, icon: "mdi:weather-sunset-up" }
+  - { time: "23:00", label: Grid charging, icon: "mdi:transmission-tower" }
+```
+
+Put times in quotes, 24-hour. The card only displays the schedule; it does not switch anything. It uses the clock of the phone or computer showing it.
+
+## Problems
+
+| You see | Do this |
+|---|---|
+| `Custom element doesn't exist: twobros-…` | The file is not loaded. Check the resource, then clear the browser or app cache |
+| "Offline" on a device that works | Check the entity name in Developer tools → States |
+| No mode buttons on the purifier | The fan has no preset modes; set `mode` to its `select` entity |
+| No slider | Set `level`, choose the manual mode, and check that `manual_mode` matches its name |
+
+Animations stop when the device asks for reduced motion.
+
+## Try it without Home Assistant
+
+Open `docs/demo.html` in a browser. It uses the real cards with made-up values.
+
+## Licence
+
+MIT

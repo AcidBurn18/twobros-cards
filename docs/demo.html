@@ -1,0 +1,46 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>Twobros Cards demo</title>
+<style>body{margin:0;padding:20px;background:#111318;color:#e6e8ee;font:14px/1.4 -apple-system,Roboto,sans-serif;--card-background-color:#1b1e26;--secondary-text-color:#8b90a0}
+html.light body{background:#fafafa;color:#212121;--card-background-color:#fff;--secondary-text-color:#727272}#theme{position:fixed;right:16px;bottom:16px;padding:10px 14px;border:1px solid #8886;border-radius:12px;background:none;color:inherit;font:inherit;cursor:pointer}
+main{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;max-width:1100px;margin:auto}h2{font-size:15px;margin:0 0 8px}.tiles{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;grid-auto-rows:112px}</style>
+<main></main><button id="theme" onclick="document.documentElement.classList.toggle('light');push()">Light / dark</button>
+<script>if (location.hash === '#light') document.documentElement.classList.add('light');
+if (location.hash) document.getElementById('theme').hidden = true; // for screenshots</script>
+<script>
+// stand-in for Home Assistant's icon element
+customElements.define('ha-icon', class extends HTMLElement { connectedCallback() {
+  const url = 'https://cdn.jsdelivr.net/npm/@mdi/svg@7.4.47/svg/' + this.getAttribute('icon').replace('mdi:', '') + '.svg';
+  this.attachShadow({mode:'open'}).innerHTML = `<style>span{display:inline-flex;vertical-align:middle;width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px)}svg{width:100%;height:100%;display:block;background:currentColor;-webkit-mask:url(${url}) center/100% no-repeat;mask:url(${url}) center/100% no-repeat}</style><span><svg viewBox="0 0 24 24"></svg></span>`; } });
+</script>
+<script src="../dist/twobros-cards.js"></script>
+<script>
+const s = (state, attributes = {}) => ({ state: String(state), attributes });
+let states = {
+  'fan.a': s('on'), 'select.a': s('Favorite', { options: ['Auto', 'Sleep', 'Favorite'] }), 'sensor.pm': s(18), 'number.a': s(6, { min: 0, max: 14, step: 1 }),
+  'fan.b': s('on', { friendly_name: 'Hall purifier', preset_mode: 'Auto', preset_modes: ['Auto', 'Silent'] }),
+  'sensor.solar': s(14.2, { unit_of_measurement: 'kWh' }), 'sensor.solar_y': s(12.8), 'sensor.grid': s(3.4, { unit_of_measurement: 'kWh' }), 'sensor.house': s(16.9, { unit_of_measurement: 'kWh' }), 'sensor.dead': s('unavailable'),
+  'sensor.t1': s(41, { unit_of_measurement: '°C' }), 'sensor.t2': s(56, { unit_of_measurement: '°C' }), 'sensor.t3': s(72, { unit_of_measurement: '°C' }),
+  'switch.fan': s('on'), 'switch.heat': s('on'), 'switch.tv': s('off'), 'switch.fridge': s('off'), 'switch.pump': s('on'), 'switch.gone': s('unavailable'), 'sensor.w': s(48),
+};
+const calls = []; // what the cards asked Home Assistant to do
+const cards = [];
+const push = () => cards.forEach(c => c.hass = hass());
+const hass = () => ({ states, themes: { darkMode: !document.documentElement.classList.contains('light') }, callService: async (d, sv, x) => { calls.push([d, sv, x]);
+  if (sv === 'toggle') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: states[x.entity_id].state === 'on' ? 'off' : 'on' } };
+  if (sv === 'select_option') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: x.option } };
+  if (sv === 'set_value') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: String(x.value) } };
+  if (sv === 'set_preset_mode') states = { ...states, [x.entity_id]: s('on', { ...states[x.entity_id].attributes, preset_mode: x.preset_mode }) };
+  setTimeout(push, 100); } });
+addEventListener('hass-action', e => { const { action, config } = e.detail; calls.push([action, config]); if (config[action + '_action'].action === 'toggle') hass().callService('switch', 'toggle', { entity_id: config.entity }); });
+addEventListener('hass-more-info', e => calls.push(['more-info', e.detail.entityId]));
+const add = (title, ...list) => { const sec = document.createElement('section'); sec.innerHTML = `<h2>${title}</h2>`; const box = document.createElement('div'); if (list.length > 2) box.className = 'tiles'; else box.style.cssText = 'display:grid;gap:8px'; sec.append(box);
+  list.forEach(c => { const el = document.createElement(c.type.replace('custom:', '')); el.setConfig(c); el.hass = hass(); cards.push(el); box.append(el); }); document.querySelector('main').append(sec); };
+add('Purifier', { type: 'custom:twobros-purifier', entity: 'fan.a', name: 'Bedroom purifier', mode: 'select.a', pm: 'sensor.pm', level: 'number.a' }, { type: 'custom:twobros-purifier', entity: 'fan.b' });
+add('Readings: today', { type: 'custom:twobros-readings', items: [
+  { entity: 'sensor.solar', previous: 'sensor.solar_y', name: 'Solar', digits: 1, icon: 'mdi:solar-power', color: 'amber' }, { entity: 'sensor.grid', name: 'Grid used', digits: 1, icon: 'mdi:transmission-tower', color: 'blue' },
+  { entity: 'sensor.house', name: 'House used', digits: 1, icon: 'mdi:home-lightning-bolt', color: 'green' }, { entity: 'sensor.dead', name: 'Not shown' }] },
+  { type: 'custom:twobros-rings', items: [{ entity: 'sensor.t1', name: 'Battery', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t2', name: 'Inverter', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t3', name: 'Heatsink', max: 80, warn: 50, crit: 65 }] });
+const t = (entity, name, kind, icon, color, x = {}) => ({ type: 'custom:twobros-tile', entity, name, kind, icon, color, ...x });
+add('Tiles', t('switch.fan', 'Exhaust fan', 'fan', 'mdi:fan', 'cyan', { power: 'sensor.w', on_text: 'Running' }), t('switch.heat', 'Geyser', 'heat', 'mdi:water-boiler', 'orange'), t('switch.tv', 'TV', 'screen', 'mdi:television', 'violet'),
+  t('switch.fridge', 'Fridge', 'frost', 'mdi:fridge', 'blue', { warn_off: true }), t('switch.pump', 'Pump', 'water', 'mdi:water-pump', 'cyan'), t('switch.gone', 'Printer', 'plug', 'mdi:printer-3d', 'green'));
+add('Timeline', { type: 'custom:twobros-timeline', color: 'amber', steps: [{ time: '06:30', label: 'Solar starts', icon: 'mdi:weather-sunset-up' }, { time: '17:30', label: 'Battery takes over', icon: 'mdi:battery' }, { time: '23:00', label: 'Grid charging', icon: 'mdi:transmission-tower' }] });
+</script>

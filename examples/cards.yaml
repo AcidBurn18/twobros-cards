@@ -1,0 +1,44 @@
+# Copy one card at a time: Edit dashboard > Add card > Manual. Change the entity names to yours.
+
+# --- Air purifier ---
+type: custom:twobros-purifier
+entity: fan.bedroom_purifier
+name: Bedroom purifier
+mode: select.bedroom_purifier_mode
+pm: sensor.bedroom_purifier_pm25
+level: number.bedroom_purifier_favorite_level
+---
+# --- Today section: solar and grid, with yesterday underneath ---
+type: custom:twobros-readings
+items:
+  - { entity: sensor.solar_energy_today, previous: sensor.solar_energy_yesterday, name: Solar, digits: 1, icon: "mdi:solar-power", color: amber }
+  - { entity: sensor.grid_energy_today, name: Grid used, digits: 1, icon: "mdi:transmission-tower", color: blue }
+  - { entity: sensor.house_energy_today, name: House used, digits: 1, icon: "mdi:home-lightning-bolt", color: green }
+---
+# --- Fan tile with a confirmation ---
+type: custom:twobros-tile
+entity: switch.exhaust_fan
+name: Exhaust fan
+kind: fan
+icon: mdi:fan
+color: cyan
+power: sensor.exhaust_fan_power
+on_text: Running
+tap_action:
+  action: toggle
+  confirmation:
+    text: Switch the exhaust fan?
+---
+# --- Temperature gauges ---
+type: custom:twobros-rings
+items:
+  - { entity: sensor.inverter_temperature, name: Inverter, max: 80, warn: 50, crit: 65 }
+  - { entity: sensor.battery_temperature, name: Battery, max: 60, warn: 40, crit: 50 }
+---
+# --- Daily schedule ---
+type: custom:twobros-timeline
+color: amber
+steps:
+  - { time: "06:30", label: Solar starts, icon: "mdi:weather-sunset-up" }
+  - { time: "17:30", label: Battery takes over, icon: "mdi:battery" }
+  - { time: "23:00", label: Grid charging, icon: "mdi:transmission-tower" }
