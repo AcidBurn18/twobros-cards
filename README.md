@@ -20,10 +20,17 @@ Five animated cards that share one look. Install once and every dashboard can us
 
 ## Install
 
-### With HACS
+### With the Marketplace (Home Assistant 2026.11 or newer)
+
+1. Settings → **Marketplace** → **Add from link**. Home Assistant asks you to connect GitHub the first time.
+2. Paste `https://github.com/AcidBurn18/twobros-cards`. If it asks for a type, choose **Dashboard**.
+3. Open **Twobros Cards** and press **Install**.
+4. Reload the browser.
+
+### With HACS (Home Assistant 2026.10 or older)
 
 1. HACS → three-dot menu → **Custom repositories**.
-2. Paste this repository's link, choose type **Dashboard**, press **Add**.
+2. Paste `https://github.com/AcidBurn18/twobros-cards`, choose type **Dashboard**, press **Add**.
 3. Open **Twobros Cards** in HACS and press **Download**.
 4. Reload the browser.
 
