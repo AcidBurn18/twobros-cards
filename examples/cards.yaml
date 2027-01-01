@@ -29,6 +29,34 @@ tap_action:
   confirmation:
     text: Switch the exhaust fan?
 ---
+# --- Tile with its watts of the last 24 hours ---
+type: custom:twobros-tile
+entity: switch.washing_machine
+name: Washing machine
+kind: water
+icon: mdi:washing-machine
+color: cyan
+power: sensor.washing_machine_power
+graph: true
+---
+# --- Smart plug with cost and a switch-off timer ---
+type: custom:twobros-plug
+entity: switch.water_heater
+name: Water heater
+kind: heat
+icon: mdi:water-boiler
+color: orange
+power: sensor.water_heater_power
+energy_today: sensor.water_heater_energy_today
+energy_month: sensor.water_heater_energy_month
+total_from: sensor.water_heater_energy_month
+price: 0.30
+confirm: Switch the water heater?
+timer:
+  minutes_entity: number.water_heater_turn_off_in
+  ends: sensor.water_heater_auto_off_at
+  minutes: 20
+---
 # --- Temperature gauges ---
 type: custom:twobros-rings
 items:

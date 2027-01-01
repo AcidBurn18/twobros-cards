@@ -1,6 +1,6 @@
 /* twobros-cards: reusable, animated Home Assistant cards. No dependencies, no build step. MIT licence. */
 (() => {
-  const VERSION = '1.3.2';
+  const VERSION = '1.4.0';
   const COLORS = { red: '239,68,68', orange: '249,115,22', amber: '234,179,8', green: '34,197,94', teal: '20,184,166', cyan: '6,182,212', blue: '59,130,246', violet: '139,92,246' };
   const color = (c, fallback) => COLORS[c] || (/^\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*$/.test(c || '') ? c : COLORS[fallback]);
   // Names, units and states can come from devices, so everything put into HTML goes through esc().
@@ -58,6 +58,73 @@
   };
   const needEntity = c => { if (!c?.entity) throw new Error('"entity" is required'); };
   const more = id => `data-more="${esc(id)}" role="button" tabindex="0"`;
+
+  // Sensors report in different units; the cards work in W, kWh, A and V.
+  const SCALE = { mW: .001, kW: 1000, MW: 1e6, Wh: .001, MWh: 1000, mA: .001, mV: .001, kV: 1000 };
+  const domain = id => id.split('.')[0];
+  const sum = list => list.reduce((t, p) => t + (p.change || 0), 0);
+
+  // tap and long press; the click that follows a long press is ignored
+  const pressable = (card, tap, hold) => {
+    let timer, held = false;
+    const root = card.shadowRoot, stop = () => clearTimeout(timer);
+    root.addEventListener('pointerdown', e => {
+      stop(); held = false;
+      if (e.button === 0 && e.target.tagName !== 'INPUT') timer = setTimeout(() => { held = true; hold(); }, 500);
+    });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => card.addEventListener(t, stop));
+    root.addEventListener('contextmenu', e => { if (e.target.tagName !== 'INPUT') e.preventDefault(); });
+    root.addEventListener('keydown', () => { held = false; });
+    root.addEventListener('click', e => { stop(); if (!held) tap(e); held = false; });
+  };
+
+  // [[time, watts], ...] as an SVG path in a 300 x 40 box, and the highest value
+  const chart = (points, hours) => {
+    if (!points || points.length < 2) return null;
+    const now = Date.now(), span = hours * 36e5, gap = (hours > 48 ? 36e5 : 3e5) * 2.2;
+    const peak = Math.max(...points.map(p => p[1])), top = Math.max(peak, 10);
+    let d = '', last = 0;
+    for (const [t, w] of points) {
+      // no data means offline: break the line instead of drawing across it
+      d += (t - last > gap ? 'M' : 'L') + Math.max(0, 300 - (now - t) / span * 300).toFixed(1) + ' ' + (39 - Math.max(0, w) / top * 36).toFixed(1);
+      last = t;
+    }
+    return { d, peak };
+  };
+
+  // ---------- Live: a card that also reads recorded statistics, refreshed every 5 minutes ----------
+  class Live extends Base {
+    setConfig(config) { this._at = 0; this._data = {}; super.setConfig(config); this.reload(); }
+    set hass(hass) { super.hass = hass; this.reload(); }
+    get hass() { return super.hass; }
+    connectedCallback() { clearInterval(this._timer); this._timer = setInterval(() => { this.reload(); this.tick?.(); }, 30000); this.reload(); }
+    disconnectedCallback() { clearInterval(this._timer); }
+    async reload() {
+      const c = this._config;
+      if (!c || !this.isConnected || !this._hass?.callWS || Date.now() - this._at < 3e5) return;
+      const jobs = this.jobs(c);
+      if (!jobs.length) return;
+      this._at = Date.now();
+      // one failing query must not hide the others, and keeps its last value
+      const done = await Promise.allSettled(jobs.map(j => j()));
+      if (c !== this._config) return;
+      this._data = Object.assign({}, this._data, ...done.map(r => r.value));
+      this._draw();
+    }
+    async stats(id, start, period, type, end) {
+      const r = await this._hass.callWS({ type: 'recorder/statistics_during_period', start_time: start.toISOString(), ...(end ? { end_time: end.toISOString() } : {}),
+        statistic_ids: [id], period, types: [type], units: { power: 'W', energy: 'kWh' } });
+      return r[id] || [];
+    }
+    // the highest value of each step, so that short runs stay visible
+    async watts(id, hours) {
+      const list = await this.stats(id, new Date(Date.now() - hours * 36e5), hours > 48 ? 'hour' : '5minute', 'max');
+      return { watts: list.filter(p => p.max !== null && p.max !== undefined).map(p => [new Date(p.start).getTime(), p.max]) };
+    }
+    scaled(id) { return this.num(id) * (SCALE[this._hass.states[id]?.attributes?.unit_of_measurement] ?? 1); }
+    get lang() { return this._hass.locale?.language || this._hass.language || 'en'; }
+  }
+  const checkHours = c => { if (c.hours !== undefined && !(Number(c.hours) >= 1 && Number(c.hours) <= 720)) throw new Error('"hours" must be between 1 and 720'); };
 
   // ---------- readings: grid of live values, with yesterday underneath when "previous" is set ----------
   class Readings extends Base {
@@ -223,28 +290,36 @@ b{display:block;font-size:14px}span{display:block;font-size:11px;opacity:.7}
 .light.on.heat .fx i{background:rgba(var(--c),.6)}
 .light.on.rain .fx{background-image:radial-gradient(1px 8px at 20% 30%,rgba(var(--c),.8) 60%,transparent),radial-gradient(1px 10px at 70% 60%,rgba(var(--c),.6) 60%,transparent),radial-gradient(1px 6px at 45% 80%,rgba(var(--c),.5) 60%,transparent)}
 
+/* watts line, behind the text on a tile */
+.ln{display:block;width:100%;height:40px}.ln path{fill:none;stroke:rgb(var(--c));stroke-width:1.6;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.t>.ln{position:absolute;left:0;bottom:0;height:45%;opacity:.3;pointer-events:none}
+
 @media (prefers-reduced-motion:reduce){.t,.t *,.t *::after{animation:none!important}}`;
-  class Tile extends Base {
+  class Tile extends Live {
     check(c) {
       needEntity(c);
+      checkHours(c);
+      if (c.graph && !c.power) throw new Error('"graph" needs a "power" sensor');
       if (c.kind && !KINDS.includes(c.kind)) throw new Error(`"kind" must be one of: ${KINDS.join(', ')}`);
     }
     watch(c) { return [c.entity, c.power]; }
+    jobs(c) { return c.graph ? [() => this.watts(c.power, Number(c.hours) || 24)] : []; }
     html(c) {
       const e = this._hass.states[c.entity], s = e?.state;
       // a button that was never pressed says "unknown"; it is ready, not offline
       const ready = s === 'unknown' && (c.unknown_is_off || /^(button|input_button|scene)\./.test(c.entity));
       const na = GONE.includes(s) && !ready;
       const on = !na && [].concat(c.on_state ?? 'on').map(String).includes(s);
-      const w = this.num(c.power), idle = on && c.idle_below !== undefined && w < c.idle_below, pct = e?.attributes?.percentage;
+      const w = this.scaled(c.power), idle = on && c.idle_below !== undefined && w < c.idle_below, pct = e?.attributes?.percentage;
       const cls = na ? 'na' : on ? (idle ? 'on idle' : 'on') : c.warn_off ? 'warn' : 'off';
       let text = na ? (c.offline_text || 'Offline') : on ? (idle ? c.idle_text || 'Idle' : c.on_text || 'On') : c.off_text || 'Off';
       if (on && !isNaN(w)) text += ' · ' + Math.round(w) + ' W';
       if (on && pct) text += ' · ' + Math.round(pct) + '%';
       const name = c.name || e?.attributes?.friendly_name || c.entity, tap = c.tap_action?.action || 'toggle';
+      const line = c.graph && chart(this._data.watts, Number(c.hours) || 24);
       return `<style>${TILE_CSS}</style>
 <div class="t ${cls} ${this._hass.themes?.darkMode === false ? 'light' : ''} ${c.kind || 'plug'} ${c.compact ? 'compact' : ''} ${tap === 'toggle' && !c.hide_switch ? '' : 'nosw'}" role="button" tabindex="0" aria-label="${esc(name + ', ' + text)}" style="--c:${color(c.color, 'green')};--spd:${pct ? (2.4 - pct / 50).toFixed(2) : 1.1}s">
-<div class="fx"><i></i><i></i><i></i></div><div class="sw"></div>
+<div class="fx"><i></i><i></i><i></i></div>${line ? `<svg class="ln" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="${line.d}"/></svg>` : ''}<div class="sw"></div>
 <div class="ic"><ha-icon icon="${esc((!on && !na && c.icon_off) || c.icon || 'mdi:power-socket')}"></ha-icon></div>
 <div class="tx"><div class="nm">${esc(name)}</div><div class="st">${esc(text)}</div></div></div>`;
     }
@@ -254,15 +329,12 @@ b{display:block;font-size:14px}span{display:block;font-size:11px;opacity:.7}
       // Home Assistant runs the action itself, so confirmation, navigate and perform-action all work
       const act = action => {
         const c = this._config;
-        this.fire('hass-action', { action, config: { entity: c.entity, tap_action: c.tap_action || { action: 'toggle' }, hold_action: c.hold_action || { action: 'more-info' } } });
+        // with a graph, a long press opens the watts it is drawn from
+        const entity = action === 'hold' && c.graph && !c.hold_action ? c.power : c.entity;
+        this.fire('hass-action', { action, config: { entity, tap_action: c.tap_action || { action: 'toggle' }, hold_action: c.hold_action || { action: 'more-info' } } });
       };
-      let timer, held = false;
-      const stop = () => clearTimeout(timer), root = this.shadowRoot;
-      root.addEventListener('pointerdown', () => { held = false; stop(); timer = setTimeout(() => { held = true; act('hold'); }, 500); });
-      ['pointerup', 'pointercancel', 'pointerleave'].forEach(t => this.addEventListener(t, stop));
-      root.addEventListener('contextmenu', e => e.preventDefault());
-      root.addEventListener('click', () => { stop(); if (!held) act('tap'); held = false; });
-      root.addEventListener('keydown', e => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); held = false; act('tap'); } });
+      pressable(this, () => act('tap'), () => act('hold'));
+      this.shadowRoot.addEventListener('keydown', e => { if (!e.repeat && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); act('tap'); } });
     }
     getCardSize() { return 2; }
     getGridOptions() { return { columns: 6, rows: 2, min_columns: 3 }; }
@@ -273,7 +345,173 @@ b{display:block;font-size:14px}span{display:block;font-size:11px;opacity:.7}
         { name: 'kind', selector: { select: { options: KINDS, mode: 'dropdown' } } }, { name: 'icon', selector: { icon: {} } },
         { name: 'color', selector: { select: { options: Object.keys(COLORS), mode: 'dropdown', custom_value: true } } },
         { name: 'power', selector: { entity: { filter: { domain: 'sensor', device_class: 'power' } } } },
+        { name: 'graph', selector: { boolean: {} } },
         { name: 'on_text', selector: { text: {} } }, { name: 'off_text', selector: { text: {} } }, { name: 'warn_off', selector: { boolean: {} } }] };
+    }
+  }
+
+  // ---------- plug: a smart plug with watts, history line, energy, cost, timer and extra buttons ----------
+  const PLUG_CSS = `.t.pg{cursor:default;height:auto;min-height:0;justify-content:flex-start;padding:14px;-webkit-touch-callout:none}.t.pg:active{transform:none}
+.pg>*{position:relative;z-index:1}.pg>.fx{position:absolute;z-index:0}
+button{font:inherit;color:inherit;text-align:left;border:0;background:none;padding:0;margin:0;cursor:pointer}button:focus-visible,input:focus-visible{outline:2px solid rgb(var(--c));outline-offset:2px;border-radius:10px}
+.top{display:flex;align-items:center;gap:10px;width:100%}.top .tx{flex:1}.top .nm,.top .st{display:block}.top .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.w{font-size:24px;font-weight:700;white-space:nowrap;font-variant-numeric:tabular-nums}.w small{font-size:12px;font-weight:400;opacity:.55}
+.nums{display:grid;grid-template-columns:1fr 1fr;gap:6px}.nums div{padding:6px 9px;border-radius:11px;background:rgba(127,127,127,.13)}
+.nums b{display:block;font-size:14px;font-variant-numeric:tabular-nums}.nums span{font-size:10px;opacity:.65}
+.meta{font-size:11px;opacity:.65;line-height:1.45}em{font-style:normal;font-weight:700}
+.gr{display:block;width:100%}.gr>span{display:flex;justify-content:space-between;font-size:10px;opacity:.65;margin-top:2px}
+.chips,.tm{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.chip{font-size:12px;border:1px solid rgba(127,127,127,.25);background:rgba(127,127,127,.14);border-radius:10px;padding:6px 10px}
+.chip.lit{background:rgba(var(--c),.35);border-color:rgb(var(--c))}.chip.bad{background:rgba(239,68,68,.3);border-color:#ef4444}
+.chip.pw{margin-left:auto;min-width:64px;text-align:center;font-weight:700}.on .chip.pw{background:rgb(var(--c));border-color:rgb(var(--c));color:#fff}
+.tm{font-size:12px}.tm input{box-sizing:border-box;width:72px;font:inherit;font-size:16px;color:inherit;padding:5px 8px;border-radius:10px;border:1px solid rgba(127,127,127,.4);background:rgba(127,127,127,.14);user-select:text;-webkit-user-select:text}
+.bar{height:3px;border-radius:2px;background:rgba(127,127,127,.18)}.bar i{display:block;height:100%;border-radius:2px;background:rgb(var(--c))}`;
+  const SWITCHES = ['switch', 'input_boolean', 'light', 'fan'];
+  class Plug extends Live {
+    check(c) {
+      if (!c?.entity && !c?.power) throw new Error('"entity" (a switch) or "power" (a sensor) is required');
+      if (c.kind && !KINDS.includes(c.kind)) throw new Error(`"kind" must be one of: ${KINDS.join(', ')}`);
+      if (c.currency && !/^[A-Z]{3}$/.test(c.currency)) throw new Error('"currency" must be a three-letter code such as EUR');
+      if (c.price !== undefined && !(Number(c.price) >= 0)) throw new Error('"price" must be a number');
+      if (c.timer && !(c.entity && /^(number|input_number)\./.test(c.timer.minutes_entity || ''))) throw new Error('"timer" needs "entity" and a number in "timer.minutes_entity"');
+      if (c.chips) needList(c, 'chips', ['entity']);
+      checkHours(c);
+    }
+    watch(c) {
+      return [c.entity, c.power, c.voltage, c.current, c.energy_today, c.energy_month, c.energy_total, c.cost_today, c.cost_month, c.cost_total,
+        c.timer?.minutes_entity, c.timer?.ends, c.timer?.enable, ...(c.chips || []).map(i => i.entity)];
+    }
+    jobs(c) {
+      const jobs = [], day = new Date(), total = c.energy_total;
+      day.setHours(0, 0, 0, 0);
+      if (c.power && c.graph !== false) jobs.push(() => this.watts(c.power, Number(c.hours) || 24));
+      if (total && !(c.energy_today && c.energy_month)) jobs.push(async () => {
+        const month = new Date(day); month.setDate(1);
+        // daily statistics lag behind, so add today's to the days before it
+        const [now, before] = await Promise.all([this.stats(total, day, '5minute', 'change'), month < day ? this.stats(total, month, 'day', 'change', day) : []]);
+        return now.length || before.length ? { today: sum(now), month: sum(before) + sum(now) } : {};
+      });
+      if (c.total_from && !total) jobs.push(async () => {
+        const all = await this.stats(c.total_from, new Date(2000, 0, 1), 'month', 'change');
+        return all.length ? { total: sum(all), from: new Date(all[0].start).getTime() } : {};
+      });
+      return jobs;
+    }
+    tick() { if (this._shown !== undefined && this.body(this._config) !== this._shown) this._draw(); }
+    _draw() { if (this.shadowRoot?.activeElement?.tagName !== 'INPUT') super._draw(); } // never pull the field from under the typing
+    money(sensor, units) {
+      const c = this._config, x = sensor && !isNaN(this.num(sensor)) ? this.num(sensor) : c.price === undefined ? NaN : units * Number(c.price);
+      if (isNaN(x)) return '';
+      const currency = c.currency || this._hass.config?.currency, digits = Math.abs(x) < 10 ? 2 : 0;
+      try { return ' · ' + new Intl.NumberFormat(this.lang, { ...(currency ? { style: 'currency', currency } : {}), minimumFractionDigits: 0, maximumFractionDigits: digits }).format(x); } catch { return ' · ' + x.toFixed(digits); }
+    }
+    units(x) { return isNaN(x) ? '—' : x.toLocaleString(this.lang, { maximumFractionDigits: x < 10 ? 2 : x < 100 ? 1 : 0 }); }
+    left(c, on) {
+      const t = c.timer;
+      if (!t || !on) return '';
+      if (!t.ends) return t.enable && this.state(t.enable) === 'on' && !isNaN(this.num(t.minutes_entity)) ? Math.round(this.num(t.minutes_entity)) + ' min timer' : '';
+      const ms = new Date(this.state(t.ends)).getTime() - Date.now();
+      return ms > 0 ? Math.ceil(ms / 60000) + ' min left' : '';
+    }
+    chip(i, n) {
+      const e = this._hass.states[i.entity], s = e?.state;
+      if (GONE.includes(s)) return '';
+      const sw = SWITCHES.includes(domain(i.entity)), alert = i.alert_state !== undefined && [].concat(i.alert_state).map(String).includes(s);
+      const unit = e.attributes?.unit_of_measurement;
+      const text = this._hass.formatEntityState?.(e) ?? s + (unit ? ' ' + unit : '');
+      return `<button class="chip ${alert ? 'bad' : sw && s === 'on' ? 'lit' : ''}" data-act="chip" data-n="${n}"${sw ? ` aria-pressed="${s === 'on'}"` : ''}>${esc(i.name || e.attributes?.friendly_name || i.entity)} ${esc(text)}</button>`;
+    }
+    timerRow(c, on) {
+      if (on && !c.timer.ends) return '<div class="tm"><span>Turn it off first, then set the timer.</span><button class="chip" data-act="timer">Close</button></div>';
+      const a = this._hass.states[c.timer.minutes_entity]?.attributes || {};
+      return `<div class="tm"><span>Turn off after</span><input type="number" inputmode="numeric" aria-label="Minutes" required step="1" min="${Math.max(1, Number(a.min) || 1)}" max="${Number(a.max) || 1440}" value="${esc(this._mins)}"><span>min</span>
+<button class="chip lit" data-act="start">${on ? 'Set' : 'Start'}</button><button class="chip" data-act="timer">Cancel</button></div>`;
+    }
+    body(c) {
+      const e = this._hass.states[c.entity], w = this.scaled(c.power), hours = Number(c.hours) || 24;
+      const na = c.entity ? GONE.includes(e?.state) : isNaN(w), on = !na && (c.entity ? e.state === 'on' : w > (c.on_above ?? 5));
+      const idle = on && c.entity && c.idle_below !== undefined && w < c.idle_below;
+      const cls = na ? 'na' : on ? (idle ? 'on idle' : 'on') : c.warn_off ? 'warn' : 'off';
+      const text = na ? c.offline_text || 'Offline' : on ? (idle ? c.idle_text || 'On, not in use' : c.on_text || (c.entity ? 'On' : 'Drawing power')) : c.off_text || (c.entity ? 'Off' : 'Idle');
+      const name = c.name || (e || this._hass.states[c.power])?.attributes?.friendly_name || c.entity || c.power;
+      const D = this._data, today = c.energy_today ? this.scaled(c.energy_today) : D.today ?? NaN, month = c.energy_month ? this.scaled(c.energy_month) : D.month ?? NaN;
+      const total = c.energy_total ? this.scaled(c.energy_total) : D.total ?? NaN;
+      const energy = c.energy_today || c.energy_month || c.energy_total, cell = (x, cost, label) => `<div><b>${this.units(x)} kWh</b><span>${label}${this.money(cost, x)}</span></div>`;
+      const v = this.scaled(c.voltage), a = this.scaled(c.current), left = this.left(c, on);
+      const mins = e?.last_changed ? Math.max(0, Math.round((Date.now() - new Date(e.last_changed)) / 60000)) : NaN;
+      const since = isNaN(mins) ? '' : (on ? 'on' : 'off') + ' for ' + (mins < 60 ? mins + ' min' : mins < 2880 ? Math.round(mins / 60) + ' h' : Math.round(mins / 1440) + ' days');
+      const meta = na ? [] : [left && `<em>⏱ ${left}</em>`, !isNaN(v) && Math.round(v) + ' V', !isNaN(a) && a.toFixed(2) + ' A', since, c.note && esc(c.note)].filter(Boolean);
+      const from = D.from && !c.energy_total ? ' · since ' + new Date(D.from).toLocaleDateString(this.lang, { month: 'short', year: 'numeric' }) : '';
+      const all = isNaN(total) ? '' : `All time ${this.units(total)} kWh${this.money(c.cost_total, total)}${from}${c.total_note ? ' · ' + esc(c.total_note) : ''}`;
+      const line = c.power && c.graph !== false && chart(this._data.watts, hours);
+      const timer = c.timer && !na && !GONE.includes(this.state(c.timer.minutes_entity));
+      const chips = (timer ? '<button class="chip" data-act="timer">⏱ Timer</button>' : '') + (c.chips || []).map((i, n) => this.chip(i, n)).join('')
+        + (c.entity && !na && !c.hide_switch ? `<button class="chip pw" data-act="toggle" aria-pressed="${on}" aria-label="Turn ${esc(name)} ${on ? 'off' : 'on'}">${on ? 'ON' : 'OFF'}</button>` : '');
+      return `<style>${TILE_CSS}${PLUG_CSS}</style>
+<div class="t pg ${cls} ${this._hass.themes?.darkMode === false ? 'light' : ''} ${c.kind || 'plug'}" style="--c:${color(c.color, 'green')};--spd:1.1s"><div class="fx"><i></i><i></i><i></i></div>
+<button class="top" data-act="info"><span class="ic"><ha-icon icon="${esc(c.icon || 'mdi:power-socket')}"></ha-icon></span><span class="tx"><span class="nm">${esc(name)}</span><span class="st">${esc(text)}</span></span>${c.power ? `<span class="w">${isNaN(w) ? '—' : Math.round(w)}<small> W</small></span>` : ''}</button>
+${energy ? `<div class="nums">${cell(today, c.cost_today, 'today')}${cell(month, c.cost_month, 'month')}</div>` : ''}
+${meta.length || all ? `<div class="meta">${meta.join(' · ')}${meta.length && all ? '<br>' : ''}${all}</div>` : ''}
+${line ? `<button class="gr" data-act="watts" aria-label="Watts history for ${esc(name)}"><svg class="ln" viewBox="0 0 300 40" preserveAspectRatio="none" aria-hidden="true"><path d="${line.d}"/></svg><span><span>Watts, last ${hours} h</span><span>peak ${Math.round(line.peak).toLocaleString(this.lang)} W</span></span></button>` : ''}
+${chips ? `<div class="chips">${chips}</div>` : ''}${timer && this._open ? this.timerRow(c, on) : ''}
+${c.power ? `<div class="bar"><i style="width:${Math.max(0, Math.min(100, (w || 0) / (Number(c.max) || 2200) * 100))}%"></i></div>` : ''}</div>`;
+    }
+    html(c) { return this._shown = this.body(c); }
+    after() {
+      if (this._wired) return;
+      this._wired = true;
+      const root = this.shadowRoot, more = id => this.fire('hass-more-info', { entityId: id });
+      // a redraw between press and release would lose the tap
+      root.addEventListener('pointerdown', () => {
+        this._busy = true;
+        const up = () => { ['pointerup', 'pointercancel'].forEach(t => window.removeEventListener(t, up)); setTimeout(() => { this._busy = false; this.tick(); }, 50); };
+        ['pointerup', 'pointercancel'].forEach(t => window.addEventListener(t, up));
+      });
+      root.addEventListener('input', e => { this._mins = e.target.value; });
+      root.addEventListener('focusout', () => setTimeout(() => this.tick(), 50));
+      root.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') { e.preventDefault(); this.start(); } });
+      pressable(this, e => {
+        const c = this._config, el = e.target.closest?.('[data-act]'), act = el?.dataset.act;
+        const toggle = (entity, text) => this.fire('hass-action', { action: 'tap', config: { entity, tap_action: { action: 'toggle', ...(text ? { confirmation: { text } } : {}) } } });
+        if (act === 'info') more(c.entity || c.power);
+        if (act === 'watts') more(c.power);
+        if (act === 'toggle') toggle(c.entity, c.confirm);
+        if (act === 'chip') { const i = c.chips[el.dataset.n]; SWITCHES.includes(domain(i.entity)) ? toggle(i.entity, i.confirm) : more(i.entity); }
+        if (act === 'start') this.start();
+        if (act === 'timer') {
+          this._open = !this._open;
+          this._mins = c.timer.minutes ?? (Math.round(this.num(c.timer.minutes_entity)) || 30);
+          this.redraw();
+          root.querySelector('.tm input')?.focus();
+        }
+      }, () => more(this._config.power || this._config.entity));
+    }
+    redraw() { this._busy = false; this.shadowRoot.activeElement?.blur(); this._draw(); }
+    async start() {
+      const input = this.shadowRoot.querySelector('.tm input'), c = this._config, t = c.timer;
+      if (!input || this._starting || !input.reportValidity()) return;
+      this._starting = true;
+      try {
+        // the minutes come first: if they cannot be saved, the device must not start without its timer
+        await this._hass.callService(domain(t.minutes_entity), 'set_value', { entity_id: t.minutes_entity, value: Number(input.value) });
+        if (t.enable) await this._hass.callService('homeassistant', 'turn_on', { entity_id: t.enable });
+        if (this.state(c.entity) !== 'on') await this._hass.callService('homeassistant', 'turn_on', { entity_id: c.entity });
+        this._open = false;
+        this.redraw();
+      } finally { this._starting = false; }
+    }
+    getCardSize() { return 4; }
+    getGridOptions() { return { columns: 12, rows: 'auto', min_columns: 6 }; }
+    static getStubConfig(hass) { return { entity: Object.keys(hass.states).find(id => id.startsWith('switch.')) || 'switch.example' }; }
+    static getConfigForm() {
+      const sensor = device_class => ({ entity: { filter: { domain: 'sensor', device_class } } }), text = { text: {} }, number = { number: { mode: 'box', min: 0, step: 'any' } };
+      return { schema: [
+        { name: 'entity', selector: { entity: {} } }, { name: 'power', selector: sensor('power') }, { name: 'name', selector: text },
+        { name: 'kind', selector: { select: { options: KINDS, mode: 'dropdown' } } }, { name: 'icon', selector: { icon: {} } },
+        { name: 'color', selector: { select: { options: Object.keys(COLORS), mode: 'dropdown', custom_value: true } } },
+        { name: 'energy_today', selector: sensor('energy') }, { name: 'energy_month', selector: sensor('energy') }, { name: 'energy_total', selector: sensor('energy') }, { name: 'total_from', selector: sensor('energy') },
+        { name: 'price', selector: number }, { name: 'voltage', selector: sensor('voltage') }, { name: 'current', selector: sensor('current') },
+        { name: 'graph', default: true, selector: { boolean: {} } }, { name: 'idle_below', selector: number }, { name: 'confirm', selector: text }, { name: 'warn_off', selector: { boolean: {} } }] };
     }
   }
 
@@ -392,6 +630,7 @@ ${chips ? `<div class="btns">${chips}</div>` : ''}${slider}</div>`;
     ['twobros-rings', Rings, 'Twobros Rings', 'Ring gauges with warning and critical levels'],
     ['twobros-timeline', Timeline, 'Twobros Timeline', 'Daily schedule with the current step highlighted'],
     ['twobros-tile', Tile, 'Twobros Tile', 'Animated on/off tile for one device'],
+    ['twobros-plug', Plug, 'Twobros Plug', 'Smart plug with watts history, energy, cost and timer'],
     ['twobros-purifier', Purifier, 'Twobros Purifier', 'Air purifier with modes, PM2.5 and speed'],
   ]) {
     if (customElements.get(id)) continue;

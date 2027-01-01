@@ -19,12 +19,18 @@ let states = {
   'fan.b': s('on', { friendly_name: 'Hall purifier', preset_mode: 'Auto', preset_modes: ['Auto', 'Silent'] }),
   'sensor.solar': s(14.2, { unit_of_measurement: 'kWh' }), 'sensor.solar_y': s(12.8), 'sensor.grid': s(3.4, { unit_of_measurement: 'kWh' }), 'sensor.house': s(16.9, { unit_of_measurement: 'kWh' }), 'sensor.dead': s('unavailable'),
   'sensor.t1': s(41, { unit_of_measurement: '°C' }), 'sensor.t2': s(56, { unit_of_measurement: '°C' }), 'sensor.t3': s(72, { unit_of_measurement: '°C' }),
-  'switch.fan': s('on'), 'switch.heat': s('on'), 'switch.tv': s('off'), 'switch.fridge': s('off'), 'switch.pump': s('on'), 'switch.gone': s('unavailable'), 'sensor.w': s(48),
+  'switch.fan': s('on'), 'switch.heat': s('on'), 'switch.tv': s('off'), 'switch.fridge': s('off'), 'switch.pump': s('on'), 'switch.gone': s('unavailable'), 'sensor.w': s(48, { unit_of_measurement: 'W' }),
+  'sensor.hw': s(1840, { unit_of_measurement: 'W' }), 'sensor.hd': s(3.1), 'sensor.hm': s(42), 'sensor.hv': s(231), 'number.hm': s(20, { min: 1, max: 120 }), 'sensor.he': s(new Date(Date.now() + 12 * 60000).toISOString()),
+  'sensor.rw': s(96, { unit_of_measurement: 'W' }), 'sensor.rt': s(512, { unit_of_measurement: 'kWh' }),
 };
 const calls = []; // what the cards asked Home Assistant to do
 const cards = [];
 const push = () => cards.forEach(c => c.hass = hass());
-const hass = () => ({ states, themes: { darkMode: !document.documentElement.classList.contains('light') }, callService: async (d, sv, x) => { calls.push([d, sv, x]);
+// made-up history: two heating runs, or a steady load
+const callWS = async q => { const id = q.statistic_ids[0], now = Date.now();
+  if (q.types[0] === 'max') return { [id]: Array.from({ length: 288 }, (_, i) => ({ start: now - (288 - i) * 3e5, max: id === 'sensor.hw' ? (i > 80 && i < 96 || i > 270 ? 1840 + i % 5 * 12 : 1) : id === 'sensor.rw' ? 90 + 22 * Math.sin(i / 9) + i % 7 : i % 60 < 25 ? 48 + i % 4 : 2 })) };
+  return { [id]: [{ start: new Date(2026, 5, 1).getTime(), change: q.period === 'month' ? 240 : q.period === 'day' ? 44 : 1.9 }] }; };
+const hass = () => ({ callWS, config: { currency: 'EUR' }, locale: { language: 'en' }, states, themes: { darkMode: !document.documentElement.classList.contains('light') }, callService: async (d, sv, x) => { calls.push([d, sv, x]);
   if (sv === 'toggle') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: states[x.entity_id].state === 'on' ? 'off' : 'on' } };
   if (sv === 'select_option') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: x.option } };
   if (sv === 'set_value') states = { ...states, [x.entity_id]: { ...states[x.entity_id], state: String(x.value) } };
@@ -40,7 +46,9 @@ add('Readings: today', { type: 'custom:twobros-readings', items: [
   { entity: 'sensor.house', name: 'House used', digits: 1, icon: 'mdi:home-lightning-bolt', color: 'green' }, { entity: 'sensor.dead', name: 'Not shown' }] },
   { type: 'custom:twobros-rings', items: [{ entity: 'sensor.t1', name: 'Battery', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t2', name: 'Inverter', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t3', name: 'Heatsink', max: 80, warn: 50, crit: 65 }] });
 const t = (entity, name, kind, icon, color, x = {}) => ({ type: 'custom:twobros-tile', entity, name, kind, icon, color, ...x });
-add('Tiles', t('switch.fan', 'Exhaust fan', 'fan', 'mdi:fan', 'cyan', { power: 'sensor.w', on_text: 'Running' }), t('switch.heat', 'Geyser', 'heat', 'mdi:water-boiler', 'orange'), t('switch.tv', 'TV', 'screen', 'mdi:television', 'violet'),
+add('Plugs', { type: 'custom:twobros-plug', entity: 'switch.heat', name: 'Water heater', kind: 'heat', icon: 'mdi:water-boiler', color: 'orange', power: 'sensor.hw', voltage: 'sensor.hv', energy_today: 'sensor.hd', energy_month: 'sensor.hm', total_from: 'sensor.hm', price: 0.3,
+  timer: { minutes_entity: 'number.hm', ends: 'sensor.he', minutes: 20 } }, { type: 'custom:twobros-plug', name: 'Server rack', icon: 'mdi:server', power: 'sensor.rw', energy_total: 'sensor.rt', price: 0.3 });
+add('Tiles', t('switch.fan', 'Exhaust fan', 'fan', 'mdi:fan', 'cyan', { power: 'sensor.w', on_text: 'Running', graph: true }), t('switch.heat', 'Geyser', 'heat', 'mdi:water-boiler', 'orange'), t('switch.tv', 'TV', 'screen', 'mdi:television', 'violet'),
   t('switch.fridge', 'Fridge', 'frost', 'mdi:fridge', 'blue', { warn_off: true }), t('switch.pump', 'Pump', 'water', 'mdi:water-pump', 'cyan'), t('switch.gone', 'Printer', 'plug', 'mdi:printer-3d', 'green'));
 add('Timeline', { type: 'custom:twobros-timeline', color: 'amber', steps: [{ time: '06:30', label: 'Solar starts', icon: 'mdi:weather-sunset-up' }, { time: '17:30', label: 'Battery takes over', icon: 'mdi:battery' }, { time: '23:00', label: 'Grid charging', icon: 'mdi:transmission-tower' }] });
 </script>

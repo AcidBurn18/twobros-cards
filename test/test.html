@@ -1,0 +1,144 @@
+<!doctype html><meta charset="utf-8"><title>Twobros Cards tests</title>
+<style>body{font:14px/1.5 monospace;margin:20px}#box{width:380px}.bad{color:#c00;font-weight:700}</style>
+<pre id="out">RUNNING</pre><div id="box"></div>
+<script>customElements.define('ha-icon', class extends HTMLElement {});</script>
+<script src="../dist/twobros-cards.js"></script>
+<script>
+// Runs the real cards against a stand-in for Home Assistant. Open in any browser, or run: node scripts/check.mjs
+const wait = ms => new Promise(r => setTimeout(r, ms));
+const s = (state, unit, more = {}) => ({ state: String(state), last_changed: new Date(Date.now() - 600000).toISOString(), attributes: { ...(unit ? { unit_of_measurement: unit } : {}), ...more } });
+const box = document.getElementById('box'), lines = [], tests = [];
+let events, calls, queries, states, failStats, failCall, fewPoints;
+['hass-action', 'hass-more-info'].forEach(t => addEventListener(t, e => events.push([t, e.detail])));
+const hass = () => ({ states, themes: { darkMode: true }, locale: { language: 'en-GB' }, config: { currency: 'EUR' },
+  callService: async (d, sv, x) => { calls.push([d + '.' + sv, x]); if (failCall) throw new Error('refused'); },
+  callWS: async q => {
+    queries.push(q);
+    if (failStats === q.types[0]) throw new Error('no statistics');
+    const now = Date.now(), id = q.statistic_ids[0];
+    if (q.types[0] === 'max') return { [id]: [60, 55, 50, 20, 15, 10, 5].map((m, i) => ({ start: now - m * 60000, max: fewPoints ? null : i === 1 ? 1900 : 2 })) };
+    if (q.period === 'month') return { [id]: [{ start: new Date(2026, 5, 1).getTime(), change: 10 }, { start: new Date(2026, 6, 1).getTime(), change: 5.5 }] };
+    return { [id]: [{ start: now, change: q.period === 'day' ? 20 : 1.25 }] };
+  } });
+const make = async (type, config) => { const el = document.createElement('twobros-' + type); el.setConfig(config); el.hass = hass(); box.append(el); await wait(20); return el; };
+const $ = (el, q) => el.shadowRoot.querySelector(q);
+const text = el => [...el.shadowRoot.children].filter(x => x.tagName !== 'STYLE').map(x => x.textContent).join(' ').replace(/\s+/g, ' ');
+const ptr = (el, t, o = {}) => el.dispatchEvent(new PointerEvent(t, { bubbles: true, composed: true, cancelable: true, button: 0, ...o }));
+const tap = el => { ptr(el, 'pointerdown'); ptr(el, 'pointerup'); ptr(el, 'click'); };
+const hold = async el => { ptr(el, 'pointerdown'); await wait(560); ptr(el, 'pointerup'); ptr(el, 'click'); };
+const ok = (x, why) => { if (!x) throw new Error(why); };
+const same = (a, b) => ok(JSON.stringify(a) === JSON.stringify(b), `got ${JSON.stringify(a)}, expected ${JSON.stringify(b)}`);
+const throws = (type, config) => { let bad = false; try { document.createElement('twobros-' + type).setConfig(config); } catch { bad = true; } ok(bad, 'accepted ' + JSON.stringify(config)); };
+const test = (name, fn) => tests.push([name, fn]);
+const plug = { entity: 'switch.a', power: 'sensor.w', name: 'Heater' };
+
+test('all cards are registered', () => ['readings', 'rings', 'timeline', 'tile', 'plug', 'purifier'].forEach(t => ok(customElements.get('twobros-' + t) && customCards.some(c => c.type === 'twobros-' + t), t)));
+test('older cards still draw', async () => {
+  ok(text(await make('readings', { items: [{ entity: 'sensor.w', name: 'Load' }] })).includes('Load'), 'readings');
+  ok(text(await make('rings', { items: [{ entity: 'sensor.w', name: 'Ring', max: 100 }] })).includes('Ring'), 'rings');
+  ok(text(await make('timeline', { steps: [{ time: '06:00', label: 'Start' }] })).includes('Start'), 'timeline');
+  ok(text(await make('purifier', { entity: 'fan.a', name: 'Air' })).includes('Air'), 'purifier');
+});
+test('tile: tap toggles, hold opens the device, right click does nothing', async () => {
+  const el = await make('tile', { entity: 'switch.a' });
+  tap($(el, '.t')); same(events.map(e => [e[1].action, e[1].config.entity]), [['tap', 'switch.a']]);
+  events = []; await hold($(el, '.t')); same(events.map(e => [e[1].action, e[1].config.entity, e[1].config.hold_action.action]), [['hold', 'switch.a', 'more-info']]);
+  events = []; ptr($(el, '.t'), 'pointerdown', { button: 2 }); await wait(560); same(events, []);
+  ok(!$(el, '.ln') && !queries.length, 'a plain tile must not ask for statistics');
+});
+test('tile: Enter toggles', async () => { const el = await make('tile', { entity: 'switch.a' }); $(el, '.t').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); same(events.length, 1); });
+test('tile graph: draws a line, hold opens the power sensor', async () => {
+  const el = await make('tile', { entity: 'switch.a', power: 'sensor.w', graph: true });
+  ok($(el, '.ln path').getAttribute('d').startsWith('M'), 'line');
+  await hold($(el, '.t')); same(events[0][1].config.entity, 'sensor.w');
+});
+test('tile graph: own hold_action wins', async () => {
+  const el = await make('tile', { entity: 'switch.a', power: 'sensor.w', graph: true, hold_action: { action: 'none' } });
+  await hold($(el, '.t')); same([events[0][1].config.entity, events[0][1].config.hold_action.action], ['switch.a', 'none']);
+});
+test('plug: hold anywhere opens watts, also on the switch button, and never switches', async () => {
+  const el = await make('plug', plug);
+  for (const q of ['.top', '.meta', '.chip.pw', '.gr']) { events = []; await hold($(el, q)); same(events, [['hass-more-info', { entityId: 'sensor.w' }]]); }
+  same(calls, []);
+});
+test('plug: scrolling cancels the hold', async () => { const el = await make('plug', plug); ptr($(el, '.meta'), 'pointerdown'); await wait(100); ptr($(el, '.meta'), 'pointercancel'); await wait(520); same(events, []); });
+test('plug: name opens the switch, line opens watts', async () => { const el = await make('plug', plug); tap($(el, '.top')); tap($(el, '.gr')); same(events.map(e => e[1].entityId), ['switch.a', 'sensor.w']); });
+test('plug: button toggles through Home Assistant, with the confirmation', async () => {
+  const el = await make('plug', { ...plug, confirm: 'Sure?' }); tap($(el, '.chip.pw'));
+  same(events, [['hass-action', { action: 'tap', config: { entity: 'switch.a', tap_action: { action: 'toggle', confirmation: { text: 'Sure?' } } } }]]);
+});
+test('plug: a gap in the data breaks the line', async () => { const el = await make('plug', plug), d = $(el, '.gr path').getAttribute('d'); same(d.match(/M/g).length, 2); ok(!/NaN|Infinity/.test(d), d); ok(text(el).includes('peak 1,900 W'), 'peak'); });
+test('plug: no graph without data or when switched off', async () => { fewPoints = true; ok(!$(await make('plug', plug), '.gr'), 'no data'); ok(!$(await make('plug', { ...plug, graph: false }), '.gr'), 'graph: false'); });
+test('plug: units are converted (kW, mA, Wh)', async () => {
+  const t = text(await make('plug', { ...plug, power: 'sensor.kw', current: 'sensor.ma', energy_today: 'sensor.wh', energy_month: 'sensor.month' }));
+  ['1500 W', '0.25 A', '0.5 kWh'].forEach(x => ok(t.includes(x), x + ' missing in ' + t));
+  same(queries[0].units, { power: 'W', energy: 'kWh' });
+});
+test('plug: price and currency, cost sensor wins', async () => {
+  const c = { ...plug, energy_today: 'sensor.wh', energy_month: 'sensor.month', price: 2 };
+  let t = text(await make('plug', c)); ok(t.includes('€1') && t.includes('€60'), t);
+  t = text(await make('plug', { ...c, currency: 'INR', cost_month: 'sensor.cost' })); ok(t.includes('₹99'), t);
+  t = text(await make('plug', { ...c, price: undefined })); ok(!t.includes('€'), 'no price, no cost: ' + t);
+});
+test('plug: today and month from a lifetime sensor', async () => {
+  const t = text(await make('plug', { ...plug, energy_total: 'sensor.total' }));
+  ok(t.includes('1.25 kWhtoday'), t); ok(t.includes((new Date().getDate() === 1 ? '1.25' : '21.3') + ' kWhmonth'), t); ok(t.includes('All time 500 kWh'), t);
+});
+test('plug: all time added up from a monthly counter', async () => { const t = text(await make('plug', { ...plug, total_from: 'sensor.month' })); ok(t.includes('All time 15.5 kWh · since Jun 2026'), t); });
+test('plug: one failing query does not hide the others', async () => { failStats = 'max'; const el = await make('plug', { ...plug, total_from: 'sensor.month' }); ok(!$(el, '.gr') && text(el).includes('All time 15.5'), text(el)); });
+test('plug: sensor only', async () => { const el = await make('plug', { power: 'sensor.w', name: 'Rack' }); ok(!$(el, '.chip.pw') && text(el).includes('Drawing power'), text(el)); await hold($(el, '.top')); same(events[0][1].entityId, 'sensor.w'); });
+test('plug: offline, idle and warning states', async () => {
+  let el = await make('plug', { entity: 'switch.gone', power: 'sensor.w', timer: { minutes_entity: 'number.m' } }); ok($(el, '.na') && !$(el, '.chip.pw') && !$(el, '[data-act=timer]'), 'offline');
+  el = await make('plug', { ...plug, idle_below: 200 }); ok($(el, '.idle'), 'idle');
+  el = await make('plug', { entity: 'switch.off', warn_off: true }); ok($(el, '.warn'), 'warn');
+});
+test('plug: chips', async () => {
+  const el = await make('plug', { ...plug, chips: [{ entity: 'switch.off', name: 'Boost', confirm: 'Boost?' }, { entity: 'binary_sensor.door', name: 'Door', alert_state: 'on' }, { entity: 'switch.gone', name: 'Hidden' }] });
+  ok($(el, '.chip.bad').textContent.includes('Door') && !text(el).includes('Hidden'), text(el));
+  tap($(el, '[data-n="0"]')); tap($(el, '[data-n="1"]'));
+  same([events[0][1].config.entity, events[0][1].config.tap_action.confirmation.text, events[1][1].entityId], ['switch.off', 'Boost?', 'binary_sensor.door']);
+});
+const timed = { entity: 'switch.off', timer: { minutes_entity: 'number.m', enable: 'switch.auto', ends: 'sensor.ends', minutes: 20 } };
+test('timer: minutes, then auto-off, then the device', async () => {
+  const el = await make('plug', timed); tap($(el, '[data-act=timer]')); same($(el, '.tm input').value, '20'); same(calls, []);
+  tap($(el, '[data-act=start]')); await wait(20);
+  same(calls, [['number.set_value', { entity_id: 'number.m', value: 20 }], ['homeassistant.turn_on', { entity_id: 'switch.auto' }], ['homeassistant.turn_on', { entity_id: 'switch.off' }]]); ok(!$(el, '.tm'), 'row closes');
+});
+test('timer: the device stays off if the minutes cannot be saved', async () => {
+  failCall = true; const quiet = e => e.preventDefault(); addEventListener('unhandledrejection', quiet);
+  const el = await make('plug', timed); tap($(el, '[data-act=timer]')); tap($(el, '[data-act=start]')); await wait(50); removeEventListener('unhandledrejection', quiet);
+  same(calls.map(c => c[0]), ['number.set_value']);
+});
+test('timer: out of range or empty is refused', async () => { const el = await make('plug', timed); tap($(el, '[data-act=timer]')); for (const v of ['0', '999', '', '2.5']) { $(el, '.tm input').value = v; tap($(el, '[data-act=start]')); await wait(5); } same(calls, []); });
+test('timer: without an end time it must start from off', async () => { const el = await make('plug', { ...timed, entity: 'switch.a', timer: { minutes_entity: 'number.m' } }); tap($(el, '[data-act=timer]')); ok(!$(el, '.tm input') && text(el).includes('Turn it off first'), text(el)); });
+test('timer: new values do not disturb typing, and show afterwards', async () => {
+  const el = await make('plug', { ...timed, power: 'sensor.w' }); tap($(el, '[data-act=timer]')); await wait(70);
+  const input = $(el, '.tm input'); input.focus(); input.value = '45'; input.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
+  states = { ...states, 'sensor.w': s(777, 'W') }; el.hass = hass(); ok($(el, '.tm input') === input, 'field was replaced');
+  input.blur(); await wait(80); ok(text(el).includes('777'), 'new value missing'); same($(el, '.tm input').value, '45');
+});
+test('plug: an update between press and release does not lose the tap', async () => {
+  const el = await make('plug', plug), b = $(el, '.chip.pw'); ptr(b, 'pointerdown');
+  states = { ...states, 'sensor.w': s(888, 'W') }; el.hass = hass(); ok(b.isConnected, 'button was replaced'); ptr(b, 'pointerup'); ptr(b, 'click');
+  await wait(80); same(events.length, 1); ok(text(el).includes('888'), 'redraw after release');
+});
+test('names and states are escaped', async () => {
+  const x = '<img src=x onerror=1>"'; states['switch.a'] = s('on', '', { friendly_name: x }); states['sensor.x'] = s(x, x);
+  for (const el of [await make('tile', { entity: 'switch.a', icon: x }), await make('plug', { entity: 'switch.a', icon: x, note: x, total_note: x, energy_total: 'sensor.total', chips: [{ entity: 'sensor.x', name: x }] })]) ok(!$(el, 'img'), 'HTML got in');
+});
+test('bad settings are refused', () => { throws('plug', {}); throws('plug', { ...plug, kind: 'x' }); throws('plug', { ...plug, currency: 'rupees' }); throws('plug', { ...plug, price: 'x' }); throws('plug', { ...plug, hours: 0 }); throws('plug', { ...plug, timer: {} }); throws('plug', { ...plug, chips: [{}] }); throws('tile', { entity: 'switch.a', graph: true }); });
+test('removed cards stop their timers, and come back', async () => { const el = await make('plug', plug), n = queries.length; el.remove(); el._at = 0; el.hass = hass(); await wait(20); same(queries.length, n); box.append(el); await wait(20); ok(queries.length > n, 'no reload'); });
+
+(async () => {
+  let failed = 0;
+  for (const [name, fn] of tests) {
+    events = []; calls = []; queries = []; failStats = failCall = fewPoints = null; box.replaceChildren();
+    states = { 'switch.a': s('on'), 'switch.off': s('off'), 'switch.auto': s('off'), 'switch.gone': s('unavailable'), 'fan.a': s('on'), 'binary_sensor.door': s('on'), 'number.m': s(30, 'min', { min: 0, max: 120 }), 'sensor.ends': s('unknown'),
+      'sensor.w': s(100, 'W'), 'sensor.kw': s(1.5, 'kW'), 'sensor.ma': s(250, 'mA'), 'sensor.wh': s(500, 'Wh'), 'sensor.month': s(30, 'kWh'), 'sensor.total': s(500, 'kWh'), 'sensor.cost': s(99) };
+    try { await fn(); lines.push('ok    ' + name); } catch (e) { failed++; lines.push('FAIL  ' + name + ': ' + e.message); }
+  }
+  const out = document.getElementById('out'); box.replaceChildren();
+  out.textContent = lines.join('\n') + `\n\n${failed ? 'TESTS FAILED' : 'ALL TESTS PASSED'} (${tests.length - failed} of ${tests.length})`; out.className = failed ? 'bad' : '';
+  document.title = failed ? 'FAILED' : 'PASSED';
+})();
+</script>
