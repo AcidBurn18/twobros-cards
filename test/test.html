@@ -32,7 +32,7 @@ const throws = (type, config) => { let bad = false; try { document.createElement
 const test = (name, fn) => tests.push([name, fn]);
 const plug = { entity: 'switch.a', power: 'sensor.w', name: 'Heater' };
 
-test('all cards are registered', () => ['readings', 'rings', 'timeline', 'tile', 'plug', 'purifier'].forEach(t => ok(customElements.get('twobros-' + t) && customCards.some(c => c.type === 'twobros-' + t), t)));
+test('all cards are registered', () => ['readings', 'rings', 'timeline', 'tile', 'plug', 'stats', 'battery', 'purifier'].forEach(t => ok(customElements.get('twobros-' + t) && customCards.some(c => c.type === 'twobros-' + t), t)));
 test('older cards still draw', async () => {
   ok(text(await make('readings', { items: [{ entity: 'sensor.w', name: 'Load' }] })).includes('Load'), 'readings');
   ok(text(await make('rings', { items: [{ entity: 'sensor.w', name: 'Ring', max: 100 }] })).includes('Ring'), 'rings');
@@ -122,11 +122,54 @@ test('plug: an update between press and release does not lose the tap', async ()
   states = { ...states, 'sensor.w': s(888, 'W') }; el.hass = hass(); ok(b.isConnected, 'button was replaced'); ptr(b, 'pointerup'); ptr(b, 'click');
   await wait(80); same(events.length, 1); ok(text(el).includes('888'), 'redraw after release');
 });
+const ids = () => events.map(e => e[1].entityId);
+test('view only: no way to switch, and nothing opens the switch', async () => {
+  const el = await make('plug', { ...timed, power: 'sensor.w', view_only: true, chips: [{ entity: 'switch.a', name: 'Boost' }, { entity: 'binary_sensor.door', name: 'Door' }] });
+  ok(!$(el, '[data-act=toggle],[data-act=timer],[data-n="0"]') && text(el).includes('Boost on'), text(el));
+  for (const x of el.shadowRoot.querySelectorAll('.top,.gr,.chip')) { tap(x); await hold(x); }
+  same(events.filter(e => e[0] !== 'hass-more-info' || /^switch/.test(e[1].entityId)), []); same(calls, []); ok(ids().includes('sensor.w') && ids().includes('binary_sensor.door'), ids().join());
+});
+test('view only: without a power sensor', async () => {
+  let el = await make('plug', { entity: 'switch.a', view_only: true }); tap($(el, '.top')); await hold($(el, '.top')); same(events, []);
+  el = await make('plug', { entity: 'switch.a', energy_month: 'sensor.month', view_only: true }); tap($(el, '.top')); same(ids(), ['sensor.month']);
+});
+test('stats: adds up sensors, converts units, opens the first one', async () => {
+  const el = await make('stats', { items: [{ entity: ['sensor.w', 'sensor.kw'], name: 'Grid', on_text: 'Importing' }] });
+  ok(text(el).includes('1600 W') && text(el).includes('Importing') && $(el, '.on.flow'), text(el));
+  tap($(el, '.stat')); $(el, '.stat').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); same(ids(), ['sensor.w', 'sensor.w']);
+});
+test('stats: one missing sensor gives no total', async () => { const el = await make('stats', { items: [{ entity: ['sensor.w', 'sensor.nope'], name: 'Grid' }] }); ok($(el, '.na') && text(el).includes('— W') && text(el).includes('Offline'), text(el)); });
+test('stats: idle, limit, charging and discharging', async () => {
+  const one = async x => make('stats', { items: [{ entity: 'sensor.bp', name: 'B', kind: 'charge', on_text: 'Charging', ...x }] });
+  states['sensor.bp'] = s(-300, 'W'); let el = await one({ signed: true }); ok($(el, '.on.drain') && text(el).includes('300 W') && text(el).includes('Discharging'), text(el));
+  el = await one({ signed: true, negative_text: 'Giving' }); ok(text(el).includes('Giving'), text(el));
+  el = await one({}); ok($(el, '.on.charge') && text(el).includes('Charging'), 'not signed');
+  states = { ...states, 'sensor.bp': s(8, 'W') }; el = await one({ signed: true }); ok($(el, '.off') && text(el).includes('Idle'), text(el)); ok($(await one({ on_above: 5 }), '.on'), 'on_above');
+});
+test('stats: redraws for any of its sensors', async () => { const el = await make('stats', { items: [{ entity: ['sensor.w', 'sensor.kw'], name: 'Grid' }] }); states = { ...states, 'sensor.kw': s(2, 'kW') }; el.hass = hass(); ok(text(el).includes('2100 W'), text(el)); });
+const ring = el => $(el, '.r').getAttribute('style');
+test('battery: percentage, colours and flow', async () => {
+  const at = async (soc, w, x = {}) => { states = { ...states, 'sensor.soc': s(soc, '%'), 'sensor.v': s(52.34, 'V'), 'sensor.bp': s(w, 'W') }; return make('battery', { items: [{ name: 'House', soc: 'sensor.soc', voltage: 'sensor.v', power: 'sensor.bp', ...x }] }); };
+  let el = await at(80, 250); ok(ring(el).includes('#22c55e 80%') && $(el, '.in') && text(el).includes('80%52.3 V') && text(el).includes('Charging 250 W'), text(el));
+  el = await at(40, -250); ok(ring(el).includes('#f59e0b') && $(el, '.out') && text(el).includes('Discharging 250 W'), text(el));
+  el = await at(20, 2); ok(ring(el).includes('#ef4444') && !$(el, '.in,.out') && text(el).includes('Resting'), text(el));
+  ok($(await at(80, 250, { discharge_positive: true }), '.out'), 'discharge_positive'); ok(ring(await at(80, 0, { warn: 90 })).includes('#f59e0b'), 'own warn');
+  tap($(el, '.c')); same(ids(), ['sensor.soc']);
+});
+test('battery: voltage only', async () => {
+  states['sensor.v'] = s(25, 'V'); const c = { name: 'Lead', voltage: 'sensor.v', min: 22, max: 28 };
+  let el = await make('battery', { items: [c] }); ok(ring(el).includes('#22c55e 50%') && text(el).includes('25.0 V') && text(el).includes('Voltage only'), text(el));
+  el = await make('battery', { items: [{ ...c, warn: 26 }] }); ok(ring(el).includes('#f59e0b'), 'warn'); el = await make('battery', { items: [{ ...c, max: 24 }] }); ok(ring(el).includes(' 100%'), 'over full');
+});
+test('battery: offline', async () => { states['sensor.bp'] = s(99, 'W'); const el = await make('battery', { items: [{ name: 'House', soc: 'sensor.nope', power: 'sensor.bp' }] }); ok(text(el).includes('—') && text(el).includes('Offline') && !$(el, '.in') && ring(el).includes(' 0%'), text(el)); });
 test('names and states are escaped', async () => {
   const x = '<img src=x onerror=1>"'; states['switch.a'] = s('on', '', { friendly_name: x }); states['sensor.x'] = s(x, x);
-  for (const el of [await make('tile', { entity: 'switch.a', icon: x }), await make('plug', { entity: 'switch.a', icon: x, note: x, total_note: x, energy_total: 'sensor.total', chips: [{ entity: 'sensor.x', name: x }] })]) ok(!$(el, 'img'), 'HTML got in');
+  for (const el of [await make('tile', { entity: 'switch.a', icon: x }), await make('plug', { entity: 'switch.a', icon: x, note: x, total_note: x, energy_total: 'sensor.total', chips: [{ entity: 'sensor.x', name: x }] }),
+    await make('plug', { entity: 'switch.a', view_only: true, chips: [{ entity: 'switch.a', name: x }] }), await make('stats', { items: [{ entity: x, name: x, icon: x, on_text: x, offline_text: x }] }), await make('battery', { offline_text: x, items: [{ name: x, soc: x }] })]) ok(!$(el, 'img'), 'HTML got in');
 });
-test('bad settings are refused', () => { throws('plug', {}); throws('plug', { ...plug, kind: 'x' }); throws('plug', { ...plug, currency: 'rupees' }); throws('plug', { ...plug, price: 'x' }); throws('plug', { ...plug, hours: 0 }); throws('plug', { ...plug, timer: {} }); throws('plug', { ...plug, chips: [{}] }); throws('tile', { entity: 'switch.a', graph: true }); });
+test('bad settings are refused', () => { throws('plug', {}); throws('plug', { ...plug, kind: 'x' }); throws('plug', { ...plug, currency: 'rupees' }); throws('plug', { ...plug, price: 'x' }); throws('plug', { ...plug, hours: 0 }); throws('plug', { ...plug, timer: {} }); throws('plug', { ...plug, chips: [{}] }); throws('tile', { entity: 'switch.a', graph: true });
+  throws('stats', {}); throws('stats', { items: [{ name: 'x' }] }); throws('stats', { items: [{ name: 'x', entity: [] }] }); throws('stats', { items: [{ name: 'x', entity: 'sensor.w', kind: 'x' }] }); throws('stats', { items: [{ name: 'x', entity: 'sensor.w', on_above: 'x' }] });
+  throws('battery', { items: [] }); throws('battery', { items: [{ name: 'x' }] }); throws('battery', { items: [{ name: 'x', voltage: 'sensor.v' }] }); throws('battery', { items: [{ name: 'x', voltage: 'sensor.v', min: 28, max: 22 }] }); });
 test('removed cards stop their timers, and come back', async () => { const el = await make('plug', plug), n = queries.length; el.remove(); el._at = 0; el.hass = hass(); await wait(20); same(queries.length, n); box.append(el); await wait(20); ok(queries.length > n, 'no reload'); });
 
 (async () => {

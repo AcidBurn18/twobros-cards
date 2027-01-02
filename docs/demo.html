@@ -21,6 +21,8 @@ let states = {
   'sensor.t1': s(41, { unit_of_measurement: '°C' }), 'sensor.t2': s(56, { unit_of_measurement: '°C' }), 'sensor.t3': s(72, { unit_of_measurement: '°C' }),
   'switch.fan': s('on'), 'switch.heat': s('on'), 'switch.tv': s('off'), 'switch.fridge': s('off'), 'switch.pump': s('on'), 'switch.gone': s('unavailable'), 'sensor.w': s(48, { unit_of_measurement: 'W' }),
   'sensor.hw': s(1840, { unit_of_measurement: 'W' }), 'sensor.hd': s(3.1), 'sensor.hm': s(42), 'sensor.hv': s(231), 'number.hm': s(20, { min: 1, max: 120 }), 'sensor.he': s(new Date(Date.now() + 12 * 60000).toISOString()),
+  'sensor.pv': s(2.35, { unit_of_measurement: 'kW' }), 'sensor.g1': s(310, { unit_of_measurement: 'W' }), 'sensor.g2': s(145, { unit_of_measurement: 'W' }), 'sensor.ld': s(4, { unit_of_measurement: 'W' }), 'sensor.bp': s(-420, { unit_of_measurement: 'W' }), 'sensor.bp2': s(640, { unit_of_measurement: 'W' }),
+  'sensor.bc': s(78, { unit_of_measurement: '%' }), 'sensor.bv': s(53.1, { unit_of_measurement: 'V' }), 'sensor.bc2': s(34, { unit_of_measurement: '%' }), 'sensor.bv3': s(25.9, { unit_of_measurement: 'V' }),
   'sensor.rw': s(96, { unit_of_measurement: 'W' }), 'sensor.rt': s(512, { unit_of_measurement: 'kWh' }),
 };
 const calls = []; // what the cards asked Home Assistant to do
@@ -45,6 +47,10 @@ add('Readings: today', { type: 'custom:twobros-readings', items: [
   { entity: 'sensor.solar', previous: 'sensor.solar_y', name: 'Solar', digits: 1, icon: 'mdi:solar-power', color: 'amber' }, { entity: 'sensor.grid', name: 'Grid used', digits: 1, icon: 'mdi:transmission-tower', color: 'blue' },
   { entity: 'sensor.house', name: 'House used', digits: 1, icon: 'mdi:home-lightning-bolt', color: 'green' }, { entity: 'sensor.dead', name: 'Not shown' }] },
   { type: 'custom:twobros-rings', items: [{ entity: 'sensor.t1', name: 'Battery', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t2', name: 'Inverter', max: 80, warn: 50, crit: 65 }, { entity: 'sensor.t3', name: 'Heatsink', max: 80, warn: 50, crit: 65 }] });
+add('Power now', { type: 'custom:twobros-stats', items: [
+  { entity: 'sensor.pv', name: 'Solar', kind: 'sun', icon: 'mdi:solar-power', color: 'amber', on_text: 'Producing', off_text: 'No sun' }, { entity: ['sensor.g1', 'sensor.g2'], name: 'Grid', icon: 'mdi:transmission-tower', color: 'blue', on_text: 'Importing' },
+  { entity: 'sensor.ld', name: 'Workshop', icon: 'mdi:home-lightning-bolt', color: 'violet' }, { entity: 'sensor.bp', name: 'Battery', kind: 'charge', icon: 'mdi:battery-charging', signed: true, on_text: 'Charging', off_text: 'Resting' }] },
+  { type: 'custom:twobros-battery', items: [{ name: 'House', soc: 'sensor.bc', voltage: 'sensor.bv', power: 'sensor.bp' }, { name: 'Garage', soc: 'sensor.bc2', power: 'sensor.bp2' }, { name: 'Lead', voltage: 'sensor.bv3', min: 22, max: 28, warn: 23.5, crit: 23 }] });
 const t = (entity, name, kind, icon, color, x = {}) => ({ type: 'custom:twobros-tile', entity, name, kind, icon, color, ...x });
 add('Plugs', { type: 'custom:twobros-plug', entity: 'switch.heat', name: 'Water heater', kind: 'heat', icon: 'mdi:water-boiler', color: 'orange', power: 'sensor.hw', voltage: 'sensor.hv', energy_today: 'sensor.hd', energy_month: 'sensor.hm', total_from: 'sensor.hm', price: 0.3,
   timer: { minutes_entity: 'number.hm', ends: 'sensor.he', minutes: 20 } }, { type: 'custom:twobros-plug', name: 'Server rack', icon: 'mdi:server', power: 'sensor.rw', energy_total: 'sensor.rt', price: 0.3 });

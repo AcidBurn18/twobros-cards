@@ -1,6 +1,6 @@
 # Twobros Cards for Home Assistant
 
-Six animated cards that share one look. Install once and every dashboard can use them, so there is no template code to copy between dashboards. No other card (such as button-card) is needed.
+Eight animated cards that share one look. Install once and every dashboard can use them, so there is no template code to copy between dashboards. No other card (such as button-card) is needed.
 
 ![All cards, dark theme](docs/screenshot.png)
 
@@ -16,6 +16,8 @@ Six animated cards that share one look. Install once and every dashboard can use
 | [`twobros-purifier`](#purifier) | Air purifier: on/off, PM2.5, modes, speed |
 | [`twobros-tile`](#tile) | One on/off device, animated while it works |
 | [`twobros-plug`](#plug) | Smart plug: watts history, energy, cost, timer |
+| [`twobros-stats`](#stats) | Live watts: solar, grid, load, battery |
+| [`twobros-battery`](#battery) | Battery charge, charging and discharging |
 | [`twobros-rings`](#rings) | Gauges with warning and critical levels |
 | [`twobros-timeline`](#timeline) | A daily schedule with the current step highlighted |
 
@@ -39,7 +41,7 @@ Six animated cards that share one look. Install once and every dashboard can use
 
 1. Copy `dist/twobros-cards.js` to `/config/www/twobros-cards.js`. If the `www` folder is new, restart Home Assistant.
 2. Settings → Dashboards → three-dot menu → **Resources** → **Add resource**. If Resources is missing, turn on Advanced mode in your profile.
-3. URL `/local/twobros-cards.js?v=1.4.0`, type **JavaScript module**.
+3. URL `/local/twobros-cards.js?v=1.5.0`, type **JavaScript module**.
 4. Reload the browser. After an update, change the number after `?v=` so browsers load the new file.
 
 ## Use
@@ -159,6 +161,7 @@ Tap the name for the switch, tap the line or hold anywhere for the watts history
 | `on_above` | no | Without `entity`: watts above which it counts as on, default 5 |
 | `confirm` | no | Question to ask before the button switches the plug |
 | `hide_switch` | no | `true` hides the ON/OFF button |
+| `view_only` | no | `true`: the card only shows. No ON/OFF button or timer, switch chips are plain text, and a tap or hold opens the power sensor (or an energy sensor), never the switch |
 | `note`, `total_note` | no | Your own words in the details, or after the all-time value |
 | `timer` | no | Switch-off timer, see below |
 | `chips` | no | Extra buttons, see below |
@@ -184,6 +187,53 @@ chips:
   - { entity: switch.fridge_power_cool, name: Power cool, confirm: Change power cool? }
   - { entity: binary_sensor.fridge_door, name: Door, alert_state: "on" }
 ```
+
+### Stats
+
+```yaml
+type: custom:twobros-stats
+items:
+  - { entity: sensor.solar_power, name: Solar, kind: sun, icon: "mdi:solar-power", color: amber, on_text: Producing, off_text: No sun }
+  - { entity: [sensor.grid_power_1, sensor.grid_power_2], name: Grid, icon: "mdi:transmission-tower", color: blue, on_text: Importing }
+  - { entity: sensor.battery_power, name: Battery, kind: charge, icon: "mdi:battery-charging", signed: true, on_text: Charging, off_text: Resting }
+```
+
+| Option | Needed | Meaning |
+|---|---|---|
+| `items` | yes | List of values |
+| `items[].entity` | yes | Power sensor, or a list of sensors to add up. If one of them is not reporting, no total is shown |
+| `items[].name` | yes | Label |
+| `items[].kind` | no | Animation: `flow` (default), `sun`, `charge`, or any kind of the [tile](#tile) |
+| `items[].icon`, `items[].color` | no | Look |
+| `items[].on_text`, `items[].off_text`, `items[].offline_text` | no | State in your words |
+| `items[].on_above` | no | Watts above which it counts as on, default 10 |
+| `items[].signed` | no | `true`: below zero means discharging |
+| `items[].negative_text`, `items[].negative_color` | no | With `signed`, for values below zero. Default: `Discharging`, `orange` |
+
+kW and mW are converted to watts. Values are shown without a minus sign. Tap a value for the history of its first sensor.
+
+### Battery
+
+```yaml
+type: custom:twobros-battery
+items:
+  - { name: House battery, soc: sensor.battery_charge, voltage: sensor.battery_voltage, power: sensor.battery_power }
+  - { name: Lead battery, voltage: sensor.lead_battery_voltage, min: 22, max: 28, warn: 23.5, crit: 23 }
+```
+
+| Option | Needed | Meaning |
+|---|---|---|
+| `items` | yes | List of batteries |
+| `items[].name` | yes | Label |
+| `items[].soc` | one of the two | Charge in percent |
+| `items[].voltage` | one of the two | Voltage. Shown under the percentage, or used for the ring if there is no `soc` |
+| `items[].min`, `items[].max` | without `soc` | Empty and full voltage |
+| `items[].warn`, `items[].crit` | no | Amber and red at or below this. In percent with `soc` (default 40 and 20), else in volts (default: none) |
+| `items[].power` | no | Power sensor, above zero while charging. The ring pulses from 5 W |
+| `items[].discharge_positive` | no | `true` if your sensor is above zero while discharging |
+| `charging_text`, `discharging_text`, `resting_text`, `offline_text` | no | State in your words |
+
+A ring from voltage is only a rough guide: voltage drops under load and rises while charging.
 
 ### Rings
 

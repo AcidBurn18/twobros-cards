@@ -57,6 +57,27 @@ timer:
   ends: sensor.water_heater_auto_off_at
   minutes: 20
 ---
+# --- Smart plug that can be watched, not switched ---
+type: custom:twobros-plug
+entity: switch.server_rack
+name: Server rack
+icon: mdi:server
+power: sensor.server_rack_power
+view_only: true
+---
+# --- Live watts: solar, grid (two sensors added up) and battery ---
+type: custom:twobros-stats
+items:
+  - { entity: sensor.solar_power, name: Solar, kind: sun, icon: "mdi:solar-power", color: amber, on_text: Producing, off_text: No sun }
+  - { entity: [sensor.grid_power_1, sensor.grid_power_2], name: Grid, icon: "mdi:transmission-tower", color: blue, on_text: Importing }
+  - { entity: sensor.battery_power, name: Battery, kind: charge, icon: "mdi:battery-charging", signed: true, on_text: Charging, off_text: Resting }
+---
+# --- Batteries: one with a percentage, one with only a voltage ---
+type: custom:twobros-battery
+items:
+  - { name: House battery, soc: sensor.battery_charge, voltage: sensor.battery_voltage, power: sensor.battery_power }
+  - { name: Lead battery, voltage: sensor.lead_battery_voltage, min: 22, max: 28, warn: 23.5, crit: 23 }
+---
 # --- Temperature gauges ---
 type: custom:twobros-rings
 items:
